@@ -1,0 +1,18 @@
+package repository
+
+
+import (
+	"context"
+
+	"github.com/mkh1117/job-platform/internal/domain/job"
+)
+
+type JobRepository interface{
+	Create(ctx context.Context, j *job.Job) error
+
+	FindByID(ctx context.Context, id int64) (*job.Job, error)
+
+	List(ctx context.Context, limit, offset int) ([]job.Job, error)
+
+	Update(ctx context.Context, j *job.Job) error
+}
