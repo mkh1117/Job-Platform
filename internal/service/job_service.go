@@ -1,21 +1,25 @@
 package service
 
-import(
+import (
 	"context"
 	"encoding/json"
 	"fmt"
 
+
 	"github.com/mkh1117/job-platform/internal/domain/job"
 	"github.com/mkh1117/job-platform/internal/repository"
+	"github.com/mkh1117/job-platform/internal/rabbitmq"
 )
 
 type JobService struct{
 	repo repository.JobRepository
+	publisher *rabbitmq.Publisher
 }
 
-func NewJobService (repo repository.JobRepository) *JobService{
+func NewJobService (repo repository.JobRepository, publisher *rabbitmq.Publisher) *JobService{
 	return &JobService{
 		repo: repo,
+		publisher: publisher,
 	}
 }
 
@@ -47,13 +51,17 @@ func (s *JobService) Create(ctx context.Context,input CreateJobInput) (*job.Job,
 		Payload: input.Payload,
 		Status: job.StatusPending,
 		Priority: input.Priority,
-		MaxAttempts: input.MaxAttempts,
+		MaxAttempts: maxAttempts,
 	}
 
 	if err := s.repo.Create(ctx,newJob); err != nil {
 		return nil, err
 	}
-		return newJob,nil
+
+	if err := s.publisher.PublishJob(ctx,newJob.ID); err != nil{
+		return nil , err
+	}
+	return newJob,nil
 }
 
 func (s *JobService) GetByID(ctx context.Context,id int64,) (* job.Job , error){

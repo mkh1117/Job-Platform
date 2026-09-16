@@ -2,6 +2,7 @@ package rabbitmq
 
 import (
 	"fmt"
+	
 
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -14,8 +15,8 @@ type Client struct{
 
 func NewClient(host string,port string,user string,password string,vhost string) (*Client,error){
 
-	url := fmt.Sprintf("amqp://%s:%s@%s:%s%s",user,password,host,port,vhost)
 
+	url := fmt.Sprintf("amqp://%s:%s@%s:%s/%s",user,password,host,port,vhost)
 	conn, err := amqp.Dial(url)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to rabbitmq: %w", err)
@@ -50,4 +51,8 @@ func (c *Client) Setup() error {
 	}
 
 	return nil
+}
+
+func (c *Client) Connection() *amqp.Connection{
+	return c.conn
 }

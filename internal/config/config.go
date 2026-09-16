@@ -10,6 +10,7 @@ import (
 type Config struct {
 	App AppConfig
 	DB  DatabaseConfig
+	RabbitMQ RabbitMQConfig 
 }
 
 type AppConfig struct {
@@ -23,6 +24,14 @@ type DatabaseConfig struct {
 	Password string
 	Name     string
 	SSLMode  string
+}
+
+type RabbitMQConfig  struct {
+	Host     string
+	Port     string
+	User     string
+	Password string
+	VHost    string
 }
 
 func Load() (*Config, error) {
@@ -39,6 +48,13 @@ func Load() (*Config, error) {
 			Password: os.Getenv("DB_PASSWORD"),
 			Name:     getEnv("DB_NAME", "job_platform"),
 			SSLMode:  getEnv("DB_SSLMODE", "disable"),
+		},
+		RabbitMQ: RabbitMQConfig{
+			Host:     getEnv("RABBITMQ_HOST", "localhost"),
+			Port:     getEnv("RABBITMQ_PORT", "5672"),
+			User:     getEnv("RABBITMQ_USER", "job_platform"),
+			Password: os.Getenv("RABBITMQ_PASSWORD"),
+			VHost:    getEnv("RABBITMQ_VHOST", "/"),
 		},
 	}
 
