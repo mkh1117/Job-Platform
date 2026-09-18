@@ -70,3 +70,34 @@ func (r *JobRepository) Update(ctx context.Context,j *job.Job,) error {
 
 	return nil
 }
+
+func (r *JobRepository) UpdateStatus(ctx context.Context,id int64,status job.Status) error{
+	
+	result := r.db.WithContext(ctx).Model(&job.Job{}).Where("id = ?",id).Update("status",status)
+
+	if result.Error != nil {
+		return fmt.Errorf("update job status: %w", result.Error)
+	}
+
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("job not found: %d", id)
+	}
+
+	return nil
+}
+
+
+func (r *JobRepository) IncrementAttempts(ctx context.Context,id int64) error{
+
+	result := r.db.WithContext(ctx).Table("jobs").Where("id = ?", id).UpdateColumn("attempts" , gorm.Expr("attempts + ?",1))
+
+	if result.Error != nil {
+		return fmt.Errorf("increment job attempts: %w", result.Error)
+	}
+
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("job not found: %d", id)
+	}
+
+	return nil
+}

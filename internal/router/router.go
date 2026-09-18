@@ -15,6 +15,7 @@ func Setup(jobHandler *http.JobHandler,) *gin.Engine {
 		v1.POST("/jobs", jobHandler.Create)
 		v1.GET("/jobs", jobHandler.List)
 		v1.GET("/jobs/:id", jobHandler.GetByID)
+		v1.POST("/jobs/:id/retry", jobHandler.Retry)
 	}
 
 	return r

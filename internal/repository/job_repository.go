@@ -15,4 +15,8 @@ type JobRepository interface{
 	List(ctx context.Context, limit, offset int) ([]job.Job, error)
 
 	Update(ctx context.Context, j *job.Job) error
+
+	UpdateStatus(ctx context.Context,id int64, status job.Status) error
+
+	IncrementAttempts(ctx context.Context,id int64) error
 }

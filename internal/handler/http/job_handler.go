@@ -109,3 +109,21 @@ func (h *JobHandler) List(c *gin.Context) {
 
 	c.JSON(http.StatusOK, jobs)
 }
+
+func (h *JobHandler) Retry(c *gin.Context){
+
+	id , err := strconv.ParseInt(c.Param("id"),10,64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id",})
+		return
+	}
+
+	retriedJob , err := h.service.Retry(c.Request.Context(),id)
+
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(),})
+		return
+	}
+
+	c.JSON(http.StatusOK,retriedJob)
+}

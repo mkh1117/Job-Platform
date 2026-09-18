@@ -83,3 +83,30 @@ func (s *JobService) List(ctx context.Context,limit, offset int,) ([]job.Job, er
 
 	return s.repo.List(ctx, limit, offset)
 }
+
+
+func (s *JobService) Retry(ctx context.Context,id int64,) (*job.Job, error) {
+
+	currentJob, err := s.repo.FindByID(ctx,id)
+
+	if err != nil {
+		return nil, err
+	}
+
+	if currentJob.Status != job.StatusFailed {
+		return nil, fmt.Errorf("job has reached maximum attempts",)
+	}
+
+	if err := s.repo.UpdateStatus(ctx,id,job.StatusPending); err != nil{
+		return nil, err 
+	}
+
+	currentJob.Status = job.StatusPending
+	currentJob.Error = nil
+
+	if err := s.publisher.PublishJob(ctx,id); err != nil {
+		return nil,fmt.Errorf("failed to publish retry job: %w",err)
+	}
+
+	return currentJob,nil
+}
