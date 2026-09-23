@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -100,4 +101,38 @@ func (r *JobRepository) IncrementAttempts(ctx context.Context,id int64) error{
 	}
 
 	return nil
+}
+
+
+func (r *JobRepository) AtomicClaim(ctx context.Context, id int64) (*job.Job,bool,error){
+
+	now := time.Now()
+
+	result := r.db.WithContext(ctx).Table("jobs").Where("id = ? AND status = ? AND attempts < max_attempts", id, job.StatusPending).
+	Updates(map[string]interface{}{
+		"status":job.StatusProcessing,
+        "attempts":   gorm.Expr("attempts + ?", 1),
+        "started_at": now,
+        "updated_at": now,
+	})
+
+	if result.Error != nil {
+        return nil, false, fmt.Errorf(
+            "claim job: %w",
+            result.Error,
+        )
+    }
+	 if result.RowsAffected == 0 {
+        return nil, false, nil
+    }
+
+    claimedJob, err := r.FindByID(ctx, id)
+    if err != nil {
+        return nil, false, fmt.Errorf(
+            "get claimed job: %w",
+            err,
+        )
+    }
+
+    return claimedJob, true, nil
 }

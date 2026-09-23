@@ -19,4 +19,6 @@ type JobRepository interface{
 	UpdateStatus(ctx context.Context,id int64, status job.Status) error
 
 	IncrementAttempts(ctx context.Context,id int64) error
+
+	AtomicClaim(ctx context.Context, id int64) (*job.Job,bool,error)
 }
