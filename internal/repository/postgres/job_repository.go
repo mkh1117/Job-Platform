@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/google/uuid"
 	"github.com/mkh1117/job-platform/internal/domain/job"
 )
 
@@ -104,15 +105,20 @@ func (r *JobRepository) IncrementAttempts(ctx context.Context,id int64) error{
 }
 
 
-func (r *JobRepository) AtomicClaim(ctx context.Context, id int64) (*job.Job,bool,error){
+func (r *JobRepository) AtomicClaim(ctx context.Context, id int64 ,workerID string, leaseDuration time.Duration) (*job.Job,bool,error){
 
 	now := time.Now()
+	leaseUntil := now.Add(leaseDuration)
+	leaseToken := uuid.NewString()
 
 	result := r.db.WithContext(ctx).Table("jobs").Where("id = ? AND status = ? AND attempts < max_attempts", id, job.StatusPending).
 	Updates(map[string]interface{}{
 		"status":job.StatusProcessing,
         "attempts":   gorm.Expr("attempts + ?", 1),
         "started_at": now,
+		"lease_until":leaseUntil,
+		"lease_token" : leaseToken,
+		"worker_id": workerID,
         "updated_at": now,
 	})
 
@@ -135,4 +141,76 @@ func (r *JobRepository) AtomicClaim(ctx context.Context, id int64) (*job.Job,boo
     }
 
     return claimedJob, true, nil
+}
+
+func (r *JobRepository) RenewLease(ctx context.Context,id int64,workerID string,leaseToken string,leaseDuration time.Duration,) (bool, error) {
+
+    now := time.Now()
+    leaseUntil := now.Add(leaseDuration)
+
+    result := r.db.WithContext(ctx).
+        Table("jobs").
+        Where("id = ? AND status = ? AND worker_id = ? AND lease_token = ?",id,job.StatusProcessing,workerID,leaseToken).
+        Updates(map[string]interface{}{
+            "lease_until": leaseUntil,
+            "updated_at":  now,
+        })
+
+    if result.Error != nil {
+        return false, fmt.Errorf(
+            "renew job lease: %w",
+            result.Error,
+        )
+    }
+
+    return result.RowsAffected == 1, nil
+}
+
+func (r *JobRepository) Complete(ctx context.Context,id int64,workerID string,leaseToken string,) (bool, error){
+
+	now := time.Now()
+
+	result := r.db.WithContext(ctx).Table("jobs").Where("id = ? AND status = ? AND worker_id = ? AND lease_token = ?",id,job.StatusProcessing,workerID,leaseToken).
+	Updates(map[string]interface{}{
+		"status" : job.StatusCompleted,
+		"completed_at": now,
+		"worker_id":    nil,
+		"lease_token":  nil,
+		"lease_until":  nil,
+		"updated_at":   now,
+	})
+
+	if result.Error != nil {
+		return false, fmt.Errorf(
+			"complete job: %w",
+			result.Error,
+		)
+	}
+
+	return result.RowsAffected == 1, nil
+}
+
+
+func (r *JobRepository) Fail(ctx context.Context,id int64,workerID string,leaseToken string,errMessage string,) (bool, error){
+
+	now := time.Now()
+
+	result := r.db.WithContext(ctx).Where("id = ? AND status = ? AND worker_id = ? AND lease_token = ?",id,job.StatusProcessing,workerID,leaseToken).
+	Updates(map[string]interface{}{
+		"status":      job.StatusFailed,
+		"failed_at":   now,
+		"error":       errMessage,
+		"worker_id":   nil,
+		"lease_token": nil,
+		"lease_until": nil,
+		"updated_at":  now,
+	})
+
+	if result.Error != nil {
+		return false, fmt.Errorf(
+			"fail job: %w",
+			result.Error,
+		)
+	}
+	return result.RowsAffected == 1, nil
 }

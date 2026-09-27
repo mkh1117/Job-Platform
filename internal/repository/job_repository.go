@@ -1,8 +1,8 @@
 package repository
 
-
 import (
 	"context"
+	"time"
 
 	"github.com/mkh1117/job-platform/internal/domain/job"
 )
@@ -20,5 +20,12 @@ type JobRepository interface{
 
 	IncrementAttempts(ctx context.Context,id int64) error
 
-	AtomicClaim(ctx context.Context, id int64) (*job.Job,bool,error)
+	AtomicClaim(ctx context.Context, id int64 , workerID string, leaseDuration time.Duration) (*job.Job,bool,error)
+
+	RenewLease(ctx context.Context,id int64,workerID string,leaseToken string,leaseDuration time.Duration,) (bool, error)
+
+	Complete(ctx context.Context,id int64,workerID string,leaseToken string,) (bool, error)
+
+	Fail(ctx context.Context,id int64,workerID string,leaseToken string,errMessage string,) (bool, error)
+
 }

@@ -4,6 +4,9 @@ import (
 	"context"
 	"log"
 
+	"github.com/google/uuid"
+
+
 	"github.com/mkh1117/job-platform/internal/config"
 	"github.com/mkh1117/job-platform/internal/database"
 	"github.com/mkh1117/job-platform/internal/jobs/example"
@@ -48,10 +51,13 @@ func main() {
 		example.NewHandler(),
 	)
 
+	workerID := uuid.NewString()
+
 	w := worker.NewWorker(
 		rabbitClient.Connection(),
 		jobRepo,
 		registry,
+		workerID,
 	)
 
 	if err := w.Start(context.Background()); err != nil {

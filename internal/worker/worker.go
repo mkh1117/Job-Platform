@@ -19,13 +19,21 @@ type Worker struct{
 	conn *amqp.Connection
 	repo repository.JobRepository
 	registry *Registry
+
+	workerID string
 }
 
-func NewWorker(conn *amqp.Connection,repo repository.JobRepository,registry *Registry) *Worker{
+const (
+	leaseDuration     = 30 * time.Second
+	heartbeatInterval = 10 * time.Second
+)
+
+func NewWorker(conn *amqp.Connection,repo repository.JobRepository,registry *Registry,workerID string) *Worker{
 	return &Worker{
 		conn: conn,
 		repo: repo,
 		registry: registry,
+		workerID: workerID,
 	}
 }
 
@@ -68,23 +76,26 @@ func (w *Worker) Start(ctx context.Context) error{
 			)
 		}
 
+		wg.Add(1)
+
 		go func(msg amqp.Delivery) {
-		if err := w.process(ctx, msg); err != nil {
+			defer wg.Done()
+			if err := w.process(ctx, msg); err != nil {
 
-			log.Printf("failed to process job: %v",err,)
+				log.Printf("failed to process job: %v",err,)
 
-			if nackErr := msg.Nack(false, false); nackErr != nil {
-				log.Printf("failed to nack message: %v",nackErr,)
+				if nackErr := msg.Nack(false, false); nackErr != nil {
+					log.Printf("failed to nack message: %v",nackErr,)
+				}
+				return
 			}
-			return
-		}
 
-		if err := msg.Ack(false); err != nil {
-			log.Printf(
-				"failed to ack message: %v",
-				err,
-			)
-		}
+			if err := msg.Ack(false); err != nil {
+				log.Printf(
+					"failed to ack message: %v",
+					err,
+				)
+			}
 		}(msg)
 			
 		}
@@ -94,33 +105,69 @@ func (w *Worker) Start(ctx context.Context) error{
 }
 
 
-func (w *Worker) process(ctx context.Context, msg amqp.Delivery) error{
+func (w *Worker) process(ctx context.Context,msg amqp.Delivery,) error {
 
 	var message job.Message
 
 	if err := json.Unmarshal(msg.Body, &message); err != nil {
-		return fmt.Errorf("invalid job message: %w", err)
+		return fmt.Errorf(
+			"invalid job message: %w",
+			err,
+		)
 	}
 
-	log.Printf("Received job ID=%d", message.JobID)
+	log.Printf(
+		"Received job ID=%d",
+		message.JobID,
+	)
 
-	currentJob, claimed, err := w.repo.AtomicClaim(ctx,message.JobID)
+	currentJob, claimed, err := w.repo.AtomicClaim(ctx,message.JobID,w.workerID,leaseDuration,)
 
 	if err != nil {
-	    return err
+		return err
 	}
 
 	if !claimed {
-	    log.Printf(
-	        "Skipping job ID=%d: job is already claimed, not pending, or max attempts reached",
-	        message.JobID,
-	    )
-	    return nil
+		log.Printf(
+			"Skipping job ID=%d: job is already claimed, not pending, or max attempts reached",
+			message.JobID,
+		)
+		return nil
 	}
+
+	log.Printf(
+		"Job ID=%d claimed by worker=%s lease_token=%s",
+		currentJob.ID,
+		w.workerID,
+		*currentJob.LeaseToken,
+	)
+
+	heartbeatCtx, cancelHeartbeat := context.WithCancel(ctx)
+	defer cancelHeartbeat()
+
+	lostLease := w.startHeartbeat(
+		heartbeatCtx,
+		currentJob,
+	)
 
 	handler, err := w.registry.Get(currentJob.Type)
 	if err != nil {
-		return w.failJob(ctx,currentJob,err)
+		cancelHeartbeat()
+
+		select {
+		case <-lostLease:
+			return fmt.Errorf(
+				"job %d lost lease",
+				currentJob.ID,
+			)
+		default:
+		}
+
+		return w.failJob(
+			ctx,
+			currentJob,
+			err,
+		)
 	}
 
 	log.Printf(
@@ -131,39 +178,71 @@ func (w *Worker) process(ctx context.Context, msg amqp.Delivery) error{
 	)
 
 	if err := handler.Handle(currentJob.Payload); err != nil {
-		return w.failJob(ctx,currentJob,err)
+		cancelHeartbeat()
+
+		select {
+		case <-lostLease:
+			return fmt.Errorf(
+				"job %d lost lease during execution",
+				currentJob.ID,
+			)
+		default:
+		}
+
+		return w.failJob(
+			ctx,
+			currentJob,
+			err,
+		)
 	}
 
-	now := time.Now()
+	cancelHeartbeat()
 
-	currentJob.Status = job.StatusCompleted
-	currentJob.CompletedAt = &now
+	select {
+	case <-lostLease:
+		return fmt.Errorf(
+			"job %d lost lease during execution",
+			currentJob.ID,
+		)
 
-	if err := w.repo.Update(ctx, currentJob); err != nil {
+	default:
+	}
+
+	completed, err := w.repo.Complete(ctx,currentJob.ID,w.workerID,*currentJob.LeaseToken,)
+
+	if err != nil {
 		return err
 	}
+
+	if !completed {
+		return fmt.Errorf(
+			"job %d could not be completed: worker no longer owns the job",
+			currentJob.ID,
+		)
+	}
+
 	log.Printf(
 		"Job ID=%d completed successfully",
 		currentJob.ID,
 	)
 
 	return nil
-
 }
 
 func (w *Worker) failJob(ctx context.Context,currentJob *job.Job,handlerErr error,) error {
 
-	errMessage := handlerErr.Error()
-	now := time.Now()
+	failed, err := w.repo.Fail(ctx,currentJob.ID,w.workerID,*currentJob.LeaseToken,handlerErr.Error(),)
 
-	currentJob.Error = &errMessage
-	currentJob.Status = job.StatusFailed
-	currentJob.FailedAt = &now
-
-	if err := w.repo.Update(ctx, currentJob); err != nil {
+	if err != nil {
 		return fmt.Errorf(
-			"failed to update failed job: %w",
-			err,
+			"failed to update failed job: %w",err,
+		)
+	}
+
+	if !failed {
+		return fmt.Errorf(
+			"job %d could not be marked as failed: worker no longer owns the job",
+			currentJob.ID,
 		)
 	}
 
@@ -174,4 +253,57 @@ func (w *Worker) failJob(ctx context.Context,currentJob *job.Job,handlerErr erro
 	)
 
 	return nil
+}
+
+func (w *Worker) startHeartbeat(ctx context.Context,currentJob *job.Job,) <-chan struct{} {
+
+	lostLease := make(chan struct{})
+
+	go func() {
+		ticker := time.NewTicker(heartbeatInterval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+
+			case <-ticker.C:
+				owned, err := w.repo.RenewLease(
+					ctx,
+					currentJob.ID,
+					w.workerID,
+					*currentJob.LeaseToken,
+					leaseDuration,
+				)
+
+				if err != nil {
+					log.Printf(
+						"failed to renew lease for job ID=%d: %v",
+						currentJob.ID,
+						err,
+					)
+
+					continue
+				}
+
+				if !owned {
+					log.Printf(
+						"Lease lost for job ID=%d",
+						currentJob.ID,
+					)
+
+					close(lostLease)
+					return
+				}
+
+				log.Printf(
+					"Lease renewed for job ID=%d",
+					currentJob.ID,
+				)
+			}
+		}
+	}()
+
+	return lostLease
 }
