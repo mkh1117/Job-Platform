@@ -195,7 +195,7 @@ func (r *JobRepository) Fail(ctx context.Context,id int64,workerID string,leaseT
 
 	now := time.Now()
 
-	result := r.db.WithContext(ctx).Where("id = ? AND status = ? AND worker_id = ? AND lease_token = ?",id,job.StatusProcessing,workerID,leaseToken).
+	result := r.db.WithContext(ctx).Table("jobs").Where("id = ? AND status = ? AND worker_id = ? AND lease_token = ?",id,job.StatusProcessing,workerID,leaseToken).
 	Updates(map[string]interface{}{
 		"status":      job.StatusFailed,
 		"failed_at":   now,
@@ -213,4 +213,71 @@ func (r *JobRepository) Fail(ctx context.Context,id int64,workerID string,leaseT
 		)
 	}
 	return result.RowsAffected == 1, nil
+}
+
+func (r *JobRepository) RecoverExpiredJobs(ctx context.Context,limit int,) ([]job.Job,error){
+
+	if limit <= 0 {
+		return nil , fmt.Errorf("limit must be greater than zero")
+	}
+
+	var recoveredJobs []job.Job
+
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+
+		now := time.Now()
+
+		var jobs []job.Job
+
+		err := tx.Raw("SELECT * FROM jobs WHERE status = ?  AND lease_until < ? ORDER BY lease_until ASC LIMIT ? FOR UPDATE SKIP LOCKED",job.StatusProcessing, now, limit).Scan(&jobs).Error
+
+		if err != nil {
+			return fmt.Errorf("find expired jobs: %w", err)
+		}
+
+		for _,j := range jobs {
+
+			result := tx.Model(&job.Job{}).Where("id = ? AND status = ? AND lease_until < ?",j.ID,job.StatusProcessing,now,). Updates(map[string]interface{}{
+                    "status":      job.StatusPending,
+                    "worker_id":   nil,
+                    "lease_token": nil,
+                    "lease_until": nil,
+                    "started_at":  nil,
+                    "updated_at":  now,
+                })
+			if result.Error != nil {
+				return fmt.Errorf("recover job %d: %w",j.ID,result.Error,)
+			}
+
+
+			if result.RowsAffected != 1 {
+                continue
+            }
+
+			outboxMessage := map[string]interface{}{
+				"job_id":     j.ID,
+                "event_type": "job.ready",
+                "created_at": now,
+			}
+
+			if err := tx.Table("outbox_messages").Create(&outboxMessage).Error; err != nil{
+				return fmt.Errorf("create outbox message for job %d: %w", j.ID, err,)	
+			}
+
+			j.Status = job.StatusPending
+            j.WorkerID = nil
+            j.LeaseToken = nil
+            j.LeaseUntil = nil
+            j.StartedAt = nil
+            j.UpdatedAt = now
+
+            recoveredJobs = append(recoveredJobs, j)
+		}
+		return nil
+	})
+
+	if err != nil {
+		return nil, fmt.Errorf("recover expired jobs: %w", err)
+	}
+	return recoveredJobs, nil
 }

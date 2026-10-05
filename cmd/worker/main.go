@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"log"
+	"time"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/google/uuid"
-
 
 	"github.com/mkh1117/job-platform/internal/config"
 	"github.com/mkh1117/job-platform/internal/database"
@@ -41,6 +44,11 @@ func main() {
 		log.Fatal(err)
 	}
 
+	publisher := rabbitmq.NewPublisher(
+	    rabbitClient.Connection(),
+	)
+
+
 	log.Println("RabbitMQ connected successfully!")
 
 	jobRepo := postgres.NewJobRepository(db)
@@ -51,6 +59,13 @@ func main() {
 		example.NewHandler(),
 	)
 
+	ctx, stop := signal.NotifyContext(
+	    context.Background(),
+	    os.Interrupt,
+	    syscall.SIGTERM,
+	)
+	defer stop()
+
 	workerID := uuid.NewString()
 
 	w := worker.NewWorker(
@@ -60,8 +75,17 @@ func main() {
 		workerID,
 	)
 
-	if err := w.Start(context.Background()); err != nil {
-		log.Fatal(err)
+	recovery := worker.NewRecovery(
+	    jobRepo,
+	    publisher,
+	    5*time.Second,
+	    100,
+	)
+	
+	go recovery.Run(ctx)
+	
+	if err := w.Start(ctx); err != nil {
+	    log.Printf("Worker stopped with error: %v", err)
 	}
 
 

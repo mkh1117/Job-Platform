@@ -28,4 +28,6 @@ type JobRepository interface{
 
 	Fail(ctx context.Context,id int64,workerID string,leaseToken string,errMessage string,) (bool, error)
 
+	RecoverExpiredJobs(ctx context.Context,limit int,) ([]job.Job,error)
+
 }
