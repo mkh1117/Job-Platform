@@ -20,7 +20,7 @@ func NewOutboxRepository(db *gorm.DB) *OutboxRepository{
 	}
 }
 
-func (r *OutboxRepository) claimPending(ctx context.Context,limit int)([]outbox.Message,error){
+func (r *OutboxRepository) ClaimPending(ctx context.Context,limit int)([]outbox.Message,error){
 	if limit <= 0 {
 		return nil, fmt.Errorf("limit must be greater than zero")
 	}
@@ -32,7 +32,7 @@ func (r *OutboxRepository) claimPending(ctx context.Context,limit int)([]outbox.
 
 		var rows []outbox.Message
 
-		err := tx.Raw(`SELECT *FROM outbox_messagesWHERE published_at IS NULL  AND processing_at IS NULLORDER BY id ASCLIMIT ?FOR UPDATE SKIP LOCKED`, limit).Scan(&rows).Error
+		err := tx.Raw(`SELECT * FROM outbox_messages WHERE published_at IS NULL  AND processing_at IS NULL ORDER BY id ASC LIMIT ? FOR UPDATE SKIP LOCKED`, limit).Scan(&rows).Error
 
 		if err != nil {
 			return fmt.Errorf("find pending outbox messages: %w", err)

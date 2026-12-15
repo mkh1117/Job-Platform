@@ -15,8 +15,6 @@ type JobPublisher interface {
 type Recovery struct {
 	repo repository.JobRepository
 
-	publisher JobPublisher
-
 	interval  time.Duration
 
     batchSize int
@@ -24,13 +22,12 @@ type Recovery struct {
 }
 
 
-func NewRecovery(repo repository.JobRepository,publisher JobPublisher,interval  time.Duration,batchSize int) *Recovery{
+func NewRecovery(repo repository.JobRepository,interval  time.Duration,batchSize int) *Recovery{
 
 	return &Recovery{
 
 		repo: repo,
 
-		publisher: publisher,
 
 		interval: interval,
 
@@ -76,11 +73,4 @@ func (r *Recovery) recover (ctx context.Context) {
 
 	log.Printf("Recovered %d expired jobs", len(jobs))
 
-	for _,j := range jobs{
-		if err := r.publisher.PublishJob(ctx,j.ID); err != nil{
-			log.Printf("failed to republish recovered job ID=%d: %v",j.ID,err,)
-            continue
-		}
-		log.Printf("Republished recovered job ID=%d",j.ID,)
-	}
 }

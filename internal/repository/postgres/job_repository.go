@@ -237,8 +237,14 @@ func (r *JobRepository) RecoverExpiredJobs(ctx context.Context,limit int,) ([]jo
 
 		for _,j := range jobs {
 
+			newStatus := job.StatusPending
+
+			if j.Attempts >= j.MaxAttempts {
+    		    newStatus = job.StatusFailed
+    		}
+
 			result := tx.Model(&job.Job{}).Where("id = ? AND status = ? AND lease_until < ?",j.ID,job.StatusProcessing,now,). Updates(map[string]interface{}{
-                    "status":      job.StatusPending,
+                    "status":      newStatus,
                     "worker_id":   nil,
                     "lease_token": nil,
                     "lease_until": nil,

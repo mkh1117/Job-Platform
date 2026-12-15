@@ -53,6 +53,8 @@ func main() {
 
 	jobRepo := postgres.NewJobRepository(db)
 
+	outboxRepo := postgres.NewOutboxRepository(db)
+
 	registry := worker.NewRegistry()
 
 	registry.Register(
@@ -77,12 +79,20 @@ func main() {
 
 	recovery := worker.NewRecovery(
 	    jobRepo,
-	    publisher,
 	    5*time.Second,
 	    100,
 	)
 	
+	outboxPublisher := worker.NewOutboxPublisher(
+		outboxRepo,
+		publisher,
+		1*time.Second,
+		100,
+	)
+
 	go recovery.Run(ctx)
+
+	go outboxPublisher.Run(ctx)
 	
 	if err := w.Start(ctx); err != nil {
 	    log.Printf("Worker stopped with error: %v", err)
